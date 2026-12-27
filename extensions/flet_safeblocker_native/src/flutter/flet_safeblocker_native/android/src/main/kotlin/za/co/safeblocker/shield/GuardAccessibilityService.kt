@@ -229,9 +229,15 @@ class GuardAccessibilityService : AccessibilityService() {
         if (SystemClock.elapsedRealtime() < settingsGrantedUntil) return false
 
         val root = rootInActiveWindow ?: return false
-        val reason = SettingsTargets.guardedReason(pkg, appLabel(), collectTexts(root)) ?: run {
+        val texts = collectTexts(root)
+        val reason = SettingsTargets.guardedReason(pkg, appLabel(), texts) ?: run {
             if (overlay.key?.startsWith("settings:") == true) overlay.hide()
             return false
+        }
+        // with uninstall protection switched on, screens that could remove the app are simply closed
+        if (Store.adminWanted(this) && canRemoveUs(reason, texts)) {
+            kickOut()
+            return true
         }
         if (overlay.key == "settings:$reason") return true
         overlay.showPinPrompt(
@@ -264,6 +270,30 @@ class GuardAccessibilityService : AccessibilityService() {
             onBack = { performGlobalAction(GLOBAL_ACTION_BACK) },
         )
         return true
+    }
+
+    private fun canRemoveUs(reason: String, texts: List<String>): Boolean {
+        val shown = texts.map { it.lowercase() }
+        // the "Activate device admin" screen is how protection gets switched on: leave it open
+        if (shown.any { it.contains("activate") && !it.contains("deactivate") }) return false
+        val namesUs = shown.any { it.contains(appLabel().lowercase()) }
+        return namesUs && listOf("uninstall", "force stop", "clear", "remove").any { reason.startsWith(it) }
+    }
+
+    private var kickedAt = 0L
+
+    private fun kickOut() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - kickedAt < 800) return
+        kickedAt = now
+        overlay.hide()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        rechecker.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 150)
+        android.widget.Toast.makeText(
+            this,
+            "Unlock Safe Blocker first: turn off Uninstall protection inside the app",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun appLabel(): String =
