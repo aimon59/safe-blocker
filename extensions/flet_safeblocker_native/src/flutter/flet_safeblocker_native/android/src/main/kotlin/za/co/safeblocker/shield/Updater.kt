@@ -58,7 +58,19 @@ object Updater {
             prefs.edit().putString("url", url).putLong("id", id).apply()
         }
 
+        // the app's screen reads this file to show how far the download has got
+        fun report() {
+            val dir = Store.folder(ctx) ?: return
+            dm.query(android.app.DownloadManager.Query().setFilterById(id)).use { c ->
+                if (!c.moveToFirst()) return
+                val done = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val total = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                File(dir, "update_progress.txt").writeText("$done $total")
+            }
+        }
+
         while (true) {
+            report()
             when (status(id)) {
                 android.app.DownloadManager.STATUS_SUCCESSFUL -> break
                 android.app.DownloadManager.STATUS_FAILED -> throw IllegalStateException("Download failed")
