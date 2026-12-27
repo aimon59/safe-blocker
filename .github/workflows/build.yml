@@ -43,6 +43,8 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
             <application android:label="Safe Blocker" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
@@ -105,9 +107,109 @@ jobs:
           </device-admin>
           EOF
 
+          cat > app/src/main/java/com/safeblocker/Partner.java <<'EOF'
+          package com.safeblocker;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.ByteBuffer;
+          import java.nio.charset.StandardCharsets;
+          import java.security.SecureRandom;
+          import java.util.Locale;
+          import javax.crypto.Mac;
+          import javax.crypto.spec.SecretKeySpec;
+
+          class Partner {
+              private static final String ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+              static String random(int n) {
+                  SecureRandom r = new SecureRandom();
+                  StringBuilder s = new StringBuilder();
+                  for (int i = 0; i < n; i++) s.append(ABC.charAt(r.nextInt(32)));
+                  return s.toString();
+              }
+
+              static void setup(Context c) {
+                  SharedPreferences p = MainActivity.prefs(c);
+                  if (p.contains("topic")) return;
+                  p.edit().putString("topic", "safeblocker-" + random(16)).putString("secret", random(32)).apply();
+              }
+
+              // Standard authenticator-app code (RFC 6238)
+              static String code(String secret, long step) throws Exception {
+                  byte[] key = new byte[secret.length() * 5 / 8];
+                  int buf = 0, bits = 0, i = 0;
+                  for (char ch : secret.toCharArray()) {
+                      buf = (buf << 5) | ABC.indexOf(ch);
+                      bits += 5;
+                      if (bits >= 8) {
+                          bits -= 8;
+                          key[i++] = (byte) (buf >> bits);
+                      }
+                  }
+                  Mac mac = Mac.getInstance("HmacSHA1");
+                  mac.init(new SecretKeySpec(key, "HmacSHA1"));
+                  byte[] h = mac.doFinal(ByteBuffer.allocate(8).putLong(step).array());
+                  int n = ByteBuffer.wrap(h, h[h.length - 1] & 15, 4).getInt() & 0x7fffffff;
+                  return String.format(Locale.US, "%06d", n % 1000000);
+              }
+
+              static boolean check(Context c, String entry) {
+                  SharedPreferences p = MainActivity.prefs(c);
+                  long now = System.currentTimeMillis();
+                  if (now < p.getLong("wait", 0)) return false;
+                  String how = entry.equals(p.getString("pin", null)) ? "PIN" : null;
+                  String secret = p.getString("secret", null);
+                  if (how == null && secret != null) {
+                      try {
+                          for (long t = now / 30000 - 1; t <= now / 30000 + 1; t++) {
+                              if (t > p.getLong("used", 0) && entry.equals(code(secret, t))) {
+                                  how = "remote code";
+                                  p.edit().putLong("used", t).apply();
+                                  break;
+                              }
+                          }
+                      } catch (Exception ignored) {}
+                  }
+                  if (how == null) {
+                      int fails = p.getInt("fails", 0) + 1;
+                      p.edit().putInt("fails", fails % 5).putLong("wait", fails >= 5 ? now + 300000 : 0).apply();
+                      alert(c, "Wrong PIN or code entered");
+                      return false;
+                  }
+                  p.edit().putInt("fails", 0).apply();
+                  alert(c, "Unlocked with " + how);
+                  return true;
+              }
+
+              static void alert(Context c, String message) {
+                  String topic = MainActivity.prefs(c).getString("topic", null);
+                  if (topic == null || !MainActivity.lockOn(c)) return;
+                  new Thread(() -> {
+                      try {
+                          HttpURLConnection h = (HttpURLConnection) new URL("https://ntfy.sh/" + topic).openConnection();
+                          h.setRequestMethod("POST");
+                          h.setDoOutput(true);
+                          h.setRequestProperty("Title", "Safe Blocker");
+                          h.getOutputStream().write(message.getBytes(StandardCharsets.UTF_8));
+                          h.getResponseCode();
+                          h.disconnect();
+                      } catch (Exception ignored) {}
+                  }).start();
+              }
+          }
+          EOF
+
           cat > app/src/main/java/com/safeblocker/AdminReceiver.java <<'EOF'
           package com.safeblocker;
-          public class AdminReceiver extends android.app.admin.DeviceAdminReceiver {}
+          public class AdminReceiver extends android.app.admin.DeviceAdminReceiver {
+              @Override
+              public void onDisabled(android.content.Context c, android.content.Intent i) {
+                  Partner.alert(c, "Uninstall guard was turned off");
+              }
+          }
           EOF
 
           cat > app/src/main/java/com/safeblocker/DnsVpnService.java <<'EOF'
@@ -137,6 +239,13 @@ jobs:
                   }
                   on = tun != null;
                   return START_STICKY;
+              }
+
+              @Override
+              public void onRevoke() {
+                  Partner.alert(this, "Site filter (VPN) was turned off");
+                  on = false;
+                  super.onRevoke();
               }
 
               @Override
@@ -181,6 +290,20 @@ jobs:
                   if (root == null || root.getPackageName() == null) return;
                   String pkg = root.getPackageName().toString();
                   if (pkg.equals(getPackageName()) || pausing || SystemClock.uptimeMillis() - lastBlock < 1500) return;
+
+                  android.content.SharedPreferences sp = MainActivity.prefs(this);
+                  int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+                  boolean app = (!sp.getBoolean("night", false) || hour >= 22 || hour < 6)
+                          && MainActivity.blocked(this).contains(pkg);
+                  boolean reel = sp.getBoolean("shorts", false)
+                          && (!root.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/reel_recycler").isEmpty()
+                          || !root.findAccessibilityNodeInfosByViewId("com.instagram.android:id/clips_viewer_view_pager").isEmpty());
+                  if (app || reel) {
+                      lastBlock = SystemClock.uptimeMillis();
+                      performGlobalAction(app ? GLOBAL_ACTION_HOME : GLOBAL_ACTION_BACK);
+                      Toast.makeText(this, "Blocked", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
 
                   StringBuilder all = new StringBuilder(BASE.pattern());
                   for (String w : MainActivity.words(this)) all.append('|').append(Pattern.quote(w));
@@ -269,6 +392,12 @@ jobs:
               }
 
               @Override
+              public boolean onUnbind(android.content.Intent intent) {
+                  Partner.alert(this, "Search blocking was turned off");
+                  return super.onUnbind(intent);
+              }
+
+              @Override
               public void onInterrupt() {}
           }
           EOF
@@ -292,7 +421,8 @@ jobs:
           public class MainActivity extends Activity {
               static final int BG = 0xFFFFFFFF, SOFT = 0xFFF5F3F1, ACCENT = 0xFF8F5339,
                       DARK = 0xFF222222, MUTED = 0xFF7A7571, TAN = 0xFFE6A77D;
-              private int tab;
+              private int tab, shownTab;
+              private ScrollView scroll;
               private LinearLayout page;
 
               static SharedPreferences prefs(Context c) {
@@ -404,34 +534,38 @@ jobs:
               }
 
               private void refresh() {
+                  int y = scroll != null && shownTab == tab ? scroll.getScrollY() : 0;
+                  shownTab = tab;
                   FrameLayout frame = new FrameLayout(this);
                   frame.setBackgroundColor(BG);
-                  ScrollView scroll = new ScrollView(this);
+                  scroll = new ScrollView(this);
                   page = new LinearLayout(this);
                   page.setOrientation(LinearLayout.VERTICAL);
                   page.setPadding(dp(22), dp(24), dp(22), dp(110));
                   scroll.addView(page);
                   frame.addView(scroll);
                   if (tab == 0) home();
-                  else wordsPage();
+                  else if (tab == 1) wordsPage();
+                  else appsPage();
 
                   LinearLayout nav = new LinearLayout(this);
                   nav.setPadding(dp(6), dp(6), dp(6), dp(6));
                   nav.setBackground(shape(0xFFDDD8D4, 30));
                   nav.setElevation(dp(6));
-                  String[] names = {"Home", "Words"};
-                  for (int i = 0; i < 2; i++) {
+                  String[] names = {"Home", "Words", "Apps"};
+                  for (int i = 0; i < 3; i++) {
                       final int n = i;
                       button(nav, names[i], tab == i ? DARK : 0, tab == i ? BG : DARK, () -> {
                           tab = n;
                           refresh();
-                      }).setMinWidth(dp(100));
+                      }).setMinWidth(dp(90));
                   }
                   FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2,
                           Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
                   lp.bottomMargin = dp(18);
                   frame.addView(nav, lp);
                   setContentView(frame);
+                  scroll.post(() -> scroll.scrollTo(0, y));
               }
 
               private void home() {
@@ -488,10 +622,11 @@ jobs:
                   item("Uninstall guard", "Device admin", guard ? "On" : "Turn on", guard, () -> guarded(uninstall));
 
                   boolean on = lockOn(this);
-                  TextView lock = button(new LinearLayout(this), on ? "Turn off PIN lock" : "Set PIN lock",
+                  TextView lock = button(new LinearLayout(this), on ? "Turn off PIN lock" : "Set partner PIN",
                           ACCENT, BG, () -> {
                               if (on) guarded(() -> {
-                                  prefs(this).edit().putBoolean("lock", false).apply();
+                                  Partner.alert(this, "PIN lock turned off");
+                          prefs(this).edit().putBoolean("lock", false).apply();
                                   refresh();
                               });
                               else if (!search) toast("Turn on Adult searches first");
@@ -499,8 +634,12 @@ jobs:
                           });
                   ((ViewGroup) lock.getParent()).removeView(lock);
                   add(page, lock, 20);
+                  if (on) {
+                      add(page, new View(this), 8);
+                      button(page, "Partner setup", SOFT, ACCENT, () -> guarded(this::showPartner));
+                  }
                   TextView note = text(page, (on ? (locked(this) ? "Locked. Changes need your PIN. "
-                          : "Unlocked for 2 minutes. ") : "") + "Screen text is never saved or sent.", 12, MUTED, false);
+                          : "Unlocked for 2 minutes. ") : "") + "Screen text is never saved or sent. Partner alerts go through ntfy.sh.", 12, MUTED, false);
                   note.setPadding(0, dp(10), 0, 0);
               }
 
@@ -530,7 +669,44 @@ jobs:
                       item(w, null, "Remove", false, () -> guarded(() -> {
                           List<String> list = words(this);
                           list.remove(w);
+                  Partner.alert(this, "A blocked word was removed");
                           save(list);
+                      }));
+                  }
+              }
+
+              static Set<String> blocked(Context c) {
+                  return new HashSet<>(prefs(c).getStringSet("apps", new HashSet<>()));
+              }
+
+              private void option(String key, String title, String desc) {
+                  boolean on = prefs(this).getBoolean(key, false);
+                  item(title, desc, on ? "On" : "Turn on", on, () -> guarded(() -> {
+                      if (on) Partner.alert(this, title + " was turned off");
+                  prefs(this).edit().putBoolean(key, !on).apply();
+                      refresh();
+                  }));
+              }
+
+              private void appsPage() {
+                  text(page, "Block apps", 26, DARK, true);
+                  option("shorts", "Block Shorts and Reels", "YouTube and Instagram");
+                  option("night", "Night schedule", "Block chosen apps only 10 PM to 6 AM");
+                  Set<String> chosen = blocked(this);
+                  android.content.pm.PackageManager pm = getPackageManager();
+                  List<android.content.pm.ResolveInfo> apps = pm.queryIntentActivities(
+                          new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+                  Collections.sort(apps, new android.content.pm.ResolveInfo.DisplayNameComparator(pm));
+                  for (android.content.pm.ResolveInfo info : apps) {
+                      String pkg = info.activityInfo.packageName;
+                      if (pkg.equals(getPackageName()) || pkg.equals("com.android.settings")) continue;
+                      boolean on = chosen.contains(pkg);
+                      item(info.loadLabel(pm).toString(), null, on ? "Blocked" : "Block", on, () -> guarded(() -> {
+                          Set<String> set = blocked(this);
+                          if (on) { set.remove(pkg); Partner.alert(this, "An app was unblocked"); }
+                          else set.add(pkg);
+                          prefs(this).edit().putStringSet("apps", set).apply();
+                          refresh();
                       }));
                   }
               }
@@ -557,19 +733,33 @@ jobs:
                           .setPositiveButton("Lock", (d, w) -> {
                               String pin = e.getText().toString();
                               if (pin.length() < 4) toast("PIN is too short");
-                              else prefs(this).edit().putString("pin", pin).putBoolean("lock", true)
-                                      .putLong("until", 0).putLong("allow", 0).apply();
+                              else { prefs(this).edit().putString("pin", pin).putBoolean("lock", true)
+                                      .putLong("until", 0).putLong("allow", 0).apply(); showPartner(); }
                               refresh();
                           })
                           .setNegativeButton("Cancel", null).show();
               }
 
+              private void showPartner() {
+                  Partner.setup(this);
+                  TextView t = new TextView(this);
+                  t.setText("Do this on your PARTNER’S phone.\n\n1. In the ntfy app, tap + and type this topic:\n"
+                          + prefs(this).getString("topic", "")
+                          + "\n\n2. In an authenticator app, add a time-based key:\n"
+                          + prefs(this).getString("secret", ""));
+                  t.setTextSize(16);
+                  t.setTextIsSelectable(true);
+                  t.setPadding(dp(24), dp(12), dp(24), 0);
+                  new AlertDialog.Builder(this).setTitle("Partner setup").setView(t)
+                          .setPositiveButton("Done", (d, w) -> Partner.alert(this, "Alerts are connected")).show();
+              }
+
               private void askPin(Runnable next) {
                   EditText e = pinBox();
-                  AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Locked. Enter PIN").setView(e)
+                  AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Partner PIN or 6-digit code").setView(e)
                           .setPositiveButton("Unlock", (d, w) -> {
-                              if (!e.getText().toString().equals(prefs(this).getString("pin", null))) {
-                                  toast("Wrong PIN");
+                              if (!Partner.check(this, e.getText().toString())) {
+                                  toast("Wrong PIN or code. After 5 tries, wait 5 minutes.");
                                   return;
                               }
                               prefs(this).edit().putLong("allow", System.currentTimeMillis() + 120000).apply();
@@ -581,6 +771,7 @@ jobs:
                   if (prefs(this).getLong("until", 0) == 0) {
                       b.setNeutralButton("Forgot PIN", (d, w) -> {
                           prefs(this).edit().putLong("until", System.currentTimeMillis() + 86400000L).apply();
+                          Partner.alert(this, "24-hour unlock requested");
                           toast("Lock ends in 24 hours");
                       });
                   }
