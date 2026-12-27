@@ -104,4 +104,4 @@ PYTHONPATH=src python -m unittest discover -s tests
 
 **Developed by Md Shajedul Islam Aimon**
 
-Based on [GuardPulse](https://github.com/3th4n-J/GuardPulse), Copyright (C) 2026 Ethan Johnston.
+Copyright (C) 2026 Md Shajedul Islam Aimon
