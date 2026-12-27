@@ -8,7 +8,9 @@ desktop/web, or a build without the extension, every component reports
 from __future__ import annotations
 
 import json
+import asyncio
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -303,7 +305,7 @@ class NativeBridge:
             return "Updating from inside the app works on Android only."
         try:
             progress("Downloading update…")
-            await self.service.update_download(apk_url)
+            await self._download_showing_progress(apk_url, progress)
             progress("Checking it's a genuine Safe Blocker update…")
             check = await self.service.update_verify()
             if not check.get("ok"):
@@ -312,6 +314,37 @@ class NativeBridge:
             return await self.service.update_install()
         except Exception as exc:  # noqa: BLE001 - shown to the user
             return f"Update failed: {exc}"
+
+    async def _download_showing_progress(self, apk_url: str, progress) -> None:
+        """Run the download and report MB, speed and time left once a second."""
+        note = self.folder / "update_progress.txt" if self.folder else None
+        if note:
+            note.unlink(missing_ok=True)
+        download = asyncio.ensure_future(self.service.update_download(apk_url))
+        start = None  # (time, bytes) of the first reading, for the average speed
+        while not download.done():
+            await asyncio.wait({download}, timeout=1)
+            try:
+                done, total = map(int, note.read_text().split())
+            except (AttributeError, OSError, ValueError):
+                continue
+            if total <= 0 or download.done():
+                continue
+            now = time.monotonic()
+            start = start or (now, done)
+            speed = (done - start[1]) / (now - start[0]) if now > start[0] else 0
+            text = f"{done / 1048576:.1f} / {total / 1048576:.1f} MB ({done * 100 // total}%)"
+            if speed > 0:
+                left = int((total - done) / speed)
+                wait = f"{left // 60} min {left % 60} s" if left >= 60 else f"{left} s"
+                text += f"\n{speed / 1024:.0f} KB/s · about {wait} left"
+            else:
+                text += "\nWaiting for the network…"
+            try:
+                progress(text)
+            except Exception:  # noqa: BLE001 - the dialog may have been closed
+                pass
+        await download
 
     # --- events from Kotlin -------------------------------------------------
 
