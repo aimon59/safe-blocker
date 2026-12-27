@@ -235,10 +235,12 @@ class GuardAccessibilityService : AccessibilityService() {
             return false
         }
         // with uninstall protection switched on, screens that could remove the app are simply closed
-        if (Store.adminWanted(this) && canRemoveUs(reason, texts)) {
+        if (Store.adminWanted(this) && canRemoveUs(pkg, texts)) {
             kickOut()
             return true
         }
+        // anything else on the home screen is not an uninstall box
+        if (pkg.contains("launcher") && !canRemoveUs(pkg, texts)) return false
         if (overlay.key == "settings:$reason") return true
         overlay.showPinPrompt(
             key = "settings:$reason",
@@ -272,12 +274,21 @@ class GuardAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun canRemoveUs(reason: String, texts: List<String>): Boolean {
+    /** Only a real uninstall box, our own App info page or a deactivate screen counts. */
+    private fun canRemoveUs(pkg: String, texts: List<String>): Boolean {
         val shown = texts.map { it.lowercase() }
+        val label = appLabel().lowercase()
+        fun has(word: String) = shown.any { it.contains(word) }
+        if (!has(label)) return false
         // the "Activate device admin" screen is how protection gets switched on: leave it open
         if (shown.any { it.contains("activate") && !it.contains("deactivate") }) return false
-        val namesUs = shown.any { it.contains(appLabel().lowercase()) }
-        return namesUs && listOf("uninstall", "force stop", "clear", "remove").any { reason.startsWith(it) }
+        return when {
+            // a home screen or recent-apps screen also shows our name, so ask for a small box
+            pkg.contains("launcher") ->
+                shown.any { it.contains("uninstall") && it.contains(label) } || (shown.size <= 6 && has("uninstall"))
+            pkg.contains("packageinstaller") -> has("uninstall")
+            else -> (has("force stop") && (has("uninstall") || has("disable"))) || has("deactivate")
+        }
     }
 
     private var kickedAt = 0L
