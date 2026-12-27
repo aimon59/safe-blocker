@@ -1139,16 +1139,7 @@ def _installed_picker(app: App) -> None:
 
 
 def settings(app: App) -> list[ft.Control]:
-    about = [
-        "Safe Blocker helps you keep away from adult content.",
-        "A partner PIN guards your settings and uninstall. A blocked search shows a 10-second pause.",
-        "Website lookups go to Cloudflare Family DNS. Partner alerts go through ntfy.",
-        "Based on GuardPulse, Copyright (C) 2026 Ethan Johnston.",
-    ]
-    return _settings_main(app) + [
-        theme.section_title("About"),
-        theme.card(ft.Column([ft.Text(t, color=theme.MUTED, size=13) for t in about], spacing=8)),
-    ]
+    return _settings_main(app)
 
 
 def _settings_main(app: App) -> list[ft.Control]:
@@ -1357,25 +1348,12 @@ def _about_card(app: App) -> ft.Control:
                 fact(ft.Icons.DNS_OUTLINED, f"Filtering by Cloudflare 1.1.1.1 for Families ({' / '.join(FAMILY_DNS_V4)})"),
                 fact(ft.Icons.LOCK_OUTLINE, "Rules sealed with HMAC-SHA256, PIN stored as a scrypt hash"),
                 fact(ft.Icons.PHONE_ANDROID, "Everything stays on this phone, unless you turn on end-to-end encrypted sync"),
-                ft.TextButton(
-                    "Source on GitHub",
-                    icon=ft.Icons.CODE,
-                    url="https://github.com/3th4n-J/GuardPulse",
-                ),
-                ft.Text(
-                    spans=[
-                        ft.TextSpan("Built by Ethan with "),
-                        ft.TextSpan("❤️", style=ft.TextStyle(color=theme.DANGER)),
-                    ],
-                    size=12,
-                    color=theme.MUTED,
-                    text_align=ft.TextAlign.CENTER,
-                ),
-                ft.TextButton(
-                    "ethan@s-techsolutions.co.za",
-                    icon=ft.Icons.MAIL_OUTLINE,
-                    url="mailto:ethan@s-techsolutions.co.za",
-                ),
+                ft.Text("Developed by Aimon", size=14, weight=ft.FontWeight.W_700, color=theme.TEXT),
+                ft.Text("A partner PIN protects uninstall. Adult searches show a motivational pause.",
+                        size=12, color=theme.MUTED, text_align=ft.TextAlign.CENTER),
+                ft.Text("Based on GuardPulse, Copyright (C) 2026 Ethan Johnston.", size=11, color=theme.MUTED),
+                ft.TextButton("Source on GitHub", icon=ft.Icons.CODE,
+                              url="https://github.com/aimon59/safe-blocker"),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=8,

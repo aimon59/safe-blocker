@@ -559,9 +559,12 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 }
 
-private val ADULT_WORDS = Regex("\\b(porn|xxx|xvideos|xnxx|xhamster|hentai|nsfw|sex ?videos?)", RegexOption.IGNORE_CASE)
+private val ADULT_WORDS = Regex("\\b(porn|xxx|xvideos|xnxx|xhamster|redtube|youporn|brazzers|onlyfans|hentai|nsfw|nudes?|sex ?videos?|sexy ?videos?|choti ?golpo)|পর্ন|সেক্স ভিডিও|চটি গল্প", RegexOption.IGNORE_CASE)
 
 private val PAUSE_LINES = listOf(
+    "You are stronger than this urge." to "Close it and do one good thing for yourself.",
+    "Your future self is watching." to "Choose what will make you proud tomorrow.",
+    "This moment will pass." to "Stand up, drink some water, take a short walk.",
     "قُل لِّلْمُؤْمِنِينَ يَغُضُّوا مِنْ أَبْصَارِهِمْ" to "Tell the believing men to lower their gaze.\nQuran 24:30",
     "وَمَن يَتَّقِ اللَّهَ يَجْعَل لَّهُ مَخْرَجًا" to "Whoever is mindful of Allah, He will make a way out for them.\nQuran 65:2",
     "وَالَّذِينَ جَاهَدُوا فِينَا لَنَهْدِيَنَّهُمْ سُبُلَنَا" to "Those who strive for Us, We will surely guide to Our ways.\nQuran 29:69",
