@@ -1,5 +1,9 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: build-apk
 
 jobs:
   build:
@@ -8,77 +12,54 @@ jobs:
       contents: write
     env:
       PYTHONUTF8: '1'
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unzip into the repo (first run only)
-        run: |
-          if [ -f safe-blocker-pro.zip ]; then
-            unzip -oq safe-blocker-pro.zip -x '.github/*'
-            rm safe-blocker-pro.zip
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "Unzip project"
-            git push
-          fi
-
-      - name: Add words, quotes and About
-        run: |
-          python3 - <<'PY'
-          import pathlib
-
-          def edit(path, start, end, new):
-              """Replace start..end (inclusive) with new; do nothing if already applied."""
-              p = pathlib.Path(path)
-              s = p.read_text(encoding="utf-8")
-              if new in s:
-                  return
-              a = s.index(start)
-              b = s.index(end, a) + len(end)
-              p.write_text(s[:a] + new + s[b:], encoding="utf-8")
-
-          kt = "extensions/flet_safeblocker_native/src/flutter/flet_safeblocker_native/android/src/main/kotlin/za/co/safeblocker/shield/GuardAccessibilityService.kt"
-          edit(kt, "private val ADULT_WORDS", "RegexOption.IGNORE_CASE)",
-               'private val ADULT_WORDS = Regex("\\\\b(porn|xxx|xvideos|xnxx|xhamster|redtube|youporn|brazzers|onlyfans|hentai|nsfw|nudes?|sex ?videos?|sexy ?videos?|choti ?golpo)|পর্ন|সেক্স ভিডিও|চটি গল্প", RegexOption.IGNORE_CASE)')
-          edit(kt, "private val PAUSE_LINES = listOf(\n", "listOf(\n",
-               'private val PAUSE_LINES = listOf(\n'
-               '    "You are stronger than this urge." to "Close it and do one good thing for yourself.",\n'
-               '    "Your future self is watching." to "Choose what will make you proud tomorrow.",\n'
-               '    "This moment will pass." to "Stand up, drink some water, take a short walk.",\n')
-
-          v = "src/safeblocker/ui/views.py"
-          edit(v, "def settings(app: App)", "spacing=8)),\n    ]\n",
-               "def settings(app: App) -> list[ft.Control]:\n    return _settings_main(app)\n")
-          edit(v, 'ft.TextButton(\n                    "Source on GitHub"', 'url="mailto:ethan@s-techsolutions.co.za",\n                ),',
-               'ft.Text("Developed by Aimon", size=14, weight=ft.FontWeight.W_700, color=theme.TEXT),\n'
-               '                ft.Text("A partner PIN protects uninstall. Adult searches show a motivational pause.",\n'
-               '                        size=12, color=theme.MUTED, text_align=ft.TextAlign.CENTER),\n'
-               '                ft.Text("Based on GuardPulse, Copyright (C) 2026 Ethan Johnston.", size=11, color=theme.MUTED),\n'
-               '                ft.TextButton("Source on GitHub", icon=ft.Icons.CODE,\n'
-               '                              url="https://github.com/aimon59/safe-blocker"),')
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git diff --cached --quiet || { git commit -m "Add features" && git push; }
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - run: pip install "flet[all]==1.0.5"
 
-      - name: Build APK
-        run: flet build apk --yes --verbose
+      - name: Signing key (created once, then reused)
+        run: |
+          if [ ${#KEY_PASSWORD} -lt 16 ]; then
+            echo "::error::Add a KEY_PASSWORD secret of 16+ characters"; exit 1
+          fi
+          if [ ! -f release.jks ]; then
+            keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias safeblocker \
+              -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Aimon" -storepass:env KEY_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f release.jks
+            git commit -m "Add encrypted signing key"
+            git push
+          fi
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: safeblocker-apk
-          path: build/apk/*.apk
-          if-no-files-found: error
+      - name: Point the updater at this repo
+        run: |
+          echo "VERSION=1.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          FP=$(keytool -exportcert -keystore release.jks -alias safeblocker -storepass:env KEY_PASSWORD | sha256sum | cut -d' ' -f1)
+          sed -i "s|^REPO = .*|REPO = \"$GITHUB_REPOSITORY\"|" src/safeblocker/updates.py
+          sed -i "s|^RELEASE_SIGNER_SHA256 = .*|RELEASE_SIGNER_SHA256 = \"$FP\"|" src/safeblocker/native.py
+          sed -i "s|^__version__ = .*|__version__ = \"1.1.$GITHUB_RUN_NUMBER\"|" src/safeblocker/__init__.py
+
+      - name: Build signed APK
+        run: |
+          flet build apk --yes --verbose \
+            --build-version "$VERSION" --build-number $((GITHUB_RUN_NUMBER + 100)) \
+            --android-signing-key-store "$PWD/release.jks" \
+            --android-signing-key-store-password "$KEY_PASSWORD" \
+            --android-signing-key-alias safeblocker \
+            --android-signing-key-password "$KEY_PASSWORD"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="SafeBlocker-$VERSION.apk"
+          cp build/apk/*.apk "$APK"
+          gh release create "v$VERSION" "$APK" --title "Safe Blocker $VERSION" --notes "Build $VERSION"
