@@ -74,7 +74,7 @@ class GuardNative(ft.Service):
 
     async def update_download(self, url: str) -> int:
         """Download a release APK into the app cache; returns its size in bytes."""
-        result = await self._invoke_method("update_download", {"url": url}, timeout=600)
+        result = await self._invoke_method("update_download", {"url": url}, timeout=3600)
         return int((result or {}).get("bytes", 0))
 
     async def update_verify(self) -> dict[str, Any]:
