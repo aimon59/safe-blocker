@@ -9,8 +9,6 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
@@ -25,32 +23,53 @@ object Updater {
     fun apkFile(ctx: Context): File = File(File(ctx.cacheDir, "updates").apply { mkdirs() }, "update.apk")
 
     /** Follows GitHub's redirect to its asset host (https -> https). Returns bytes written. */
+    /**
+     * Android's DownloadManager does the fetching, so it carries on if the app is left or
+     * closed. Calling again with the same URL picks the running download back up.
+     */
     fun download(ctx: Context, url: String): Long {
-        val target = apkFile(ctx)
-        val partial = File(target.parentFile, "update.apk.part")
-        var location = URL(url)
-        repeat(5) {
-            val conn = location.openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = false
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", "Safe Blocker-Updater")
-            val code = conn.responseCode
-            if (code in 300..399) {
-                location = URL(location, conn.getHeaderField("Location"))
-                conn.disconnect()
-                return@repeat
+        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        val prefs = ctx.getSharedPreferences("updater", Context.MODE_PRIVATE)
+        val folder = ctx.getExternalFilesDir(null) ?: throw IllegalStateException("No storage for the download")
+        val file = File(folder, "update-${url.hashCode()}.apk")
+
+        fun status(id: Long): Int? =
+            dm.query(android.app.DownloadManager.Query().setFilterById(id)).use { c ->
+                if (!c.moveToFirst()) null
+                else c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
             }
-            if (code != 200) throw IllegalStateException("Download failed (HTTP $code)")
-            conn.inputStream.use { input -> partial.outputStream().use { input.copyTo(it) } }
-            conn.disconnect()
-            if (!partial.renameTo(target)) {
-                partial.copyTo(target, overwrite = true)
-                partial.delete()
-            }
-            return target.length()
+
+        val saved = prefs.getLong("id", -1L)
+        var id = if (prefs.getString("url", null) == url) saved else -1L
+        val state = if (id == -1L) null else status(id)
+        if (state == null || state == android.app.DownloadManager.STATUS_FAILED ||
+            (state == android.app.DownloadManager.STATUS_SUCCESSFUL && !file.exists())
+        ) {
+            if (saved != -1L) dm.remove(saved)
+            file.delete()
+            val request = android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                .setTitle("Safe Blocker update")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(
+                    android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                .setDestinationInExternalFilesDir(ctx, null, file.name)
+            id = dm.enqueue(request)
+            prefs.edit().putString("url", url).putLong("id", id).apply()
         }
-        throw IllegalStateException("Too many redirects")
+
+        while (true) {
+            when (status(id)) {
+                android.app.DownloadManager.STATUS_SUCCESSFUL -> break
+                android.app.DownloadManager.STATUS_FAILED -> throw IllegalStateException("Download failed")
+                null -> throw IllegalStateException("Download was cancelled")
+                else -> Thread.sleep(1000)
+            }
+        }
+        val target = apkFile(ctx)
+        file.copyTo(target, overwrite = true)
+        dm.remove(id) // frees the second copy
+        return target.length()
     }
 
     /** Checks that make an in-place (data-preserving) update certain. */
