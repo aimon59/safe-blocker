@@ -117,6 +117,19 @@ class GuardVpnService : VpnService() {
             .addRoute(TUN_DNS, 32)
             .setBlocking(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        // banking apps refuse to run behind a VPN, so they use the phone's normal connection
+        listOf(
+            "com.bKash.customerapp",                    // bKash
+            "eraapps.bankasia.bdinternetbanking.apps",  // Bank Asia
+            "com.rbplc.rupaliebank",                    // Rupali eBank
+            "com.modefin.rupaliui",                     // RupaliCash
+        ).forEach {
+            try {
+                builder.addDisallowedApplication(it)
+            } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                Log.i(TAG, "not installed: $it")
+            }
+        }
         val fd = try {
             builder.establish()
         } catch (e: Exception) {
