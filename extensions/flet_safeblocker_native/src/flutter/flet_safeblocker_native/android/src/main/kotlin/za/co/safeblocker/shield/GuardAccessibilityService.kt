@@ -76,7 +76,7 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return // our own app and overlay windows
+        if (pkg == packageName || pausing) return // our own app and overlay windows
 
         // left the covered app (home gesture, recents): drop the cover
         val coveredApp = overlay.key?.removePrefix("app:")
@@ -87,6 +87,7 @@ class GuardAccessibilityService : AccessibilityService() {
         }
 
         if (checkSettings(pkg)) return
+        if (adultSearch(pkg)) return
 
         val now = Calendar.getInstance()
         val mondayIndex = (now.get(Calendar.DAY_OF_WEEK) + 5) % 7
@@ -136,6 +137,68 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
         return pkg in browsers
+    }
+
+    // --- adult search pause -----------------------------------------------------
+
+    private var pausing = false
+
+    private fun adultSearch(pkg: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val fields = mutableListOf<AccessibilityNodeInfo>()
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { fields.add(it) }
+        if (isBrowser(pkg)) {
+            findAddressBar(root, pkg, Detectors.BROWSER_URL_BARS[pkg].orEmpty())?.let { fields.add(it) }
+        }
+        val hit = fields.any {
+            val typed = it.text?.toString().orEmpty()
+            ADULT_WORDS.containsMatchIn(typed) || policy.keywordIn(typed) != null
+        }
+        if (hit) pause()
+        return hit
+    }
+
+    private fun pause() {
+        pausing = true
+        overlay.hide()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+        val (arabic, meaning) = PAUSE_LINES.random()
+        val box = android.widget.LinearLayout(this)
+        box.orientation = android.widget.LinearLayout.VERTICAL
+        box.setGravity(android.view.Gravity.CENTER)
+        box.setPadding(64, 64, 64, 64)
+        box.setBackgroundColor(0xFF1A1412.toInt())
+        fun line(value: String, size: Float): android.widget.TextView {
+            val view = android.widget.TextView(this)
+            view.text = value
+            view.textSize = size
+            view.setTextColor(0xFFF6EEE9.toInt())
+            view.setGravity(android.view.Gravity.CENTER)
+            view.setPadding(0, 24, 0, 24)
+            box.addView(view)
+            return view
+        }
+        line(arabic, 28f)
+        line(meaning, 17f)
+        val count = line("10", 44f)
+        wm.addView(box, android.view.WindowManager.LayoutParams(
+            -1, -1,
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.OPAQUE,
+        ))
+        object : android.os.CountDownTimer(10_000, 1_000) {
+            override fun onTick(left: Long) {
+                count.text = ((left + 999) / 1000).toString()
+            }
+
+            override fun onFinish() {
+                wm.removeView(box)
+                pausing = false
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }.start()
     }
 
     // --- settings guard ---------------------------------------------------------
@@ -495,3 +558,11 @@ class GuardAccessibilityService : AccessibilityService() {
         if (::overlay.isInitialized) overlay.hideAll()
     }
 }
+
+private val ADULT_WORDS = Regex("\\b(porn|xxx|xvideos|xnxx|xhamster|hentai|nsfw|sex ?videos?)", RegexOption.IGNORE_CASE)
+
+private val PAUSE_LINES = listOf(
+    "قُل لِّلْمُؤْمِنِينَ يَغُضُّوا مِنْ أَبْصَارِهِمْ" to "Tell the believing men to lower their gaze.\nQuran 24:30",
+    "وَمَن يَتَّقِ اللَّهَ يَجْعَل لَّهُ مَخْرَجًا" to "Whoever is mindful of Allah, He will make a way out for them.\nQuran 65:2",
+    "وَالَّذِينَ جَاهَدُوا فِينَا لَنَهْدِيَنَّهُمْ سُبُلَنَا" to "Those who strive for Us, We will surely guide to Our ways.\nQuran 29:69",
+)

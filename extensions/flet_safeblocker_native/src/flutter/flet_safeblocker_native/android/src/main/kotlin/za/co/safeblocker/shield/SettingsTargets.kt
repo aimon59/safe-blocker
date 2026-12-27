@@ -38,12 +38,20 @@ object SettingsTargets {
      * launcher label; ``pkg`` is the foreground package.
      */
     fun guardedReason(pkg: String, appLabel: String, texts: Collection<String>): String? {
-        val relevant = pkg in SETTINGS || pkg in INSTALLERS
+        val launcher = pkg.contains("launcher")
+        val relevant = launcher || pkg in SETTINGS || pkg in INSTALLERS || pkg.endsWith(".settings") ||
+            pkg.contains("packageinstaller") || pkg.contains("appdetail")
         if (!relevant) return null
         val haystack = texts.map { it.lowercase() }
         val label = appLabel.lowercase()
         // the screen must be about Safe Blocker itself, not some other app
         val mentionsUs = haystack.any { it.contains(label) } || pkg in INSTALLERS
+        if (launcher) {
+            // home-screen uninstall box, drawn by the launcher itself on many phones
+            val asks = haystack.any { it.contains("uninstall") && it.contains(label) } ||
+                (haystack.size < 15 && mentionsUs && haystack.any { it.contains("uninstall") })
+            return if (asks) "uninstall Safe Blocker" else null
+        }
         if (!mentionsUs) return null
         for ((reason, words) in ACTIONS) {
             if (haystack.any { h -> words.any { h.contains(it) } }) return reason

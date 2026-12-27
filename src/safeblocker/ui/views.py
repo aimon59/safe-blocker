@@ -1139,6 +1139,19 @@ def _installed_picker(app: App) -> None:
 
 
 def settings(app: App) -> list[ft.Control]:
+    about = [
+        "Safe Blocker helps you keep away from adult content.",
+        "A partner PIN guards your settings and uninstall. A blocked search shows a 10-second pause.",
+        "Website lookups go to Cloudflare Family DNS. Partner alerts go through ntfy.",
+        "Based on GuardPulse, Copyright (C) 2026 Ethan Johnston.",
+    ]
+    return _settings_main(app) + [
+        theme.section_title("About"),
+        theme.card(ft.Column([ft.Text(t, color=theme.MUTED, size=13) for t in about], spacing=8)),
+    ]
+
+
+def _settings_main(app: App) -> list[ft.Control]:
     g = app.guard
     s = g.settings()
     partner = g.partner()
