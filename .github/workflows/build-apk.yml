@@ -63,3 +63,10 @@ jobs:
           APK="SafeBlocker-$VERSION.apk"
           cp build/apk/*.apk "$APK"
           gh release create "v$VERSION" "$APK" --title "Safe Blocker $VERSION" --notes "Build $VERSION"
+
+      - name: Upload APK zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: safeblocker-apk
+          path: SafeBlocker-*.apk
+          if-no-files-found: error
