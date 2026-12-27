@@ -1,0 +1,42 @@
+[project]
+name = "safeblocker"
+version = "1.0.1"
+description = "A completely free content blocker with accountability controls"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Ethan Johnston" }]
+dependencies = [
+  "flet==1.0.5",
+  "segno==1.6.6",
+  # Phase 6 sync: AES-256-GCM (Flet publishes Android wheels for 48.0.0)
+  "cryptography==48.0.0",
+  # Android enforcement layer (Kotlin), vendored in extensions/
+  "flet-safeblocker-native",
+]
+
+[tool.uv.sources]
+flet-safeblocker-native = { path = "extensions/flet_safeblocker_native", editable = true }
+
+[dependency-groups]
+dev = [
+  "flet[all]==1.0.5",
+]
+
+[tool.flet]
+org = "za.co.safeblocker"
+product = "Safe Blocker"
+company = "Safe Blocker"
+copyright = "Copyright (C) 2026 Ethan Johnston"
+
+[tool.flet.app]
+path = "src"
+
+# `flet build` installs the vendored extension from here (relative to this file)
+[tool.flet.dev_packages]
+flet-safeblocker-native = "extensions/flet_safeblocker_native"
+
+[tool.flet.android]
+target_arch = ["arm64-v8a", "armeabi-v7a"]
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true

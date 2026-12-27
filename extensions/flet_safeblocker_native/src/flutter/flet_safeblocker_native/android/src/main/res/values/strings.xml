@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="safeblocker_accessibility_label">Safe Blocker security overlay</string>
+    <string name="safeblocker_accessibility_description">Safe Blocker uses accessibility to see which app is open and which website your browser is showing, so it can cover blocked apps, blocked sites and short-video feeds. Nothing you see or type leaves this phone.</string>
+    <string name="safeblocker_device_admin_label">Safe Blocker uninstall protection</string>
+    <string name="safeblocker_device_admin_description">While this is on, Safe Blocker can\'t be uninstalled without your accountability partner\'s PIN.</string>
+</resources>
