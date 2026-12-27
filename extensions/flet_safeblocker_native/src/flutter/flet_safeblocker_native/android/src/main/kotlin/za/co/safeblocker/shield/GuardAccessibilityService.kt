@@ -86,6 +86,12 @@ class GuardAccessibilityService : AccessibilityService() {
             overlay.hide()
         }
 
+        // an uninstall box can be drawn after its event arrives, so look again shortly
+        if (pkg.contains("launcher") || pkg.contains("settings") || pkg.contains("packageinstaller")) {
+            rechecker.removeCallbacks(recheck)
+            RECHECK_MS.forEach { rechecker.postDelayed(recheck, it) }
+        }
+
         if (checkSettings(pkg)) return
         if (adultSearch(pkg)) return
 
@@ -142,6 +148,14 @@ class GuardAccessibilityService : AccessibilityService() {
     // --- adult search pause -----------------------------------------------------
 
     private var pausing = false
+
+    private val rechecker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val recheck = Runnable {
+        val top = rootInActiveWindow?.packageName?.toString()
+        // never re-judge the screen while our own cover or PIN box is up
+        if (!pausing && !overlay.showing && top != null && top != packageName) checkSettings(top)
+    }
+    private val RECHECK_MS = longArrayOf(200, 500, 1000, 2000)
 
     private fun adultSearch(pkg: String): Boolean {
         val root = rootInActiveWindow ?: return false
