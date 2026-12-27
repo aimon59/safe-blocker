@@ -43,7 +43,7 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="Safe Blocker" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <application android:label="Safe Blocker" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -84,7 +84,7 @@ jobs:
 
           cat > app/src/main/res/drawable/ic_bg.xml <<'EOF'
           <shape xmlns:android="http://schemas.android.com/apk/res/android">
-            <solid android:color="#0E1F24"/>
+            <solid android:color="#8F5339"/>
           </shape>
           EOF
 
@@ -92,11 +92,10 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
             android:width="108dp" android:height="108dp"
             android:viewportWidth="108" android:viewportHeight="108">
-            <path android:fillColor="#5EEAD4"
+            <path android:fillColor="#FFFFFF"
               android:pathData="M54,27 L76,36 V52 C76,66 67,76 54,81 C41,76 32,66 32,52 V36 Z"/>
-            <path android:strokeColor="#0E1F24" android:strokeWidth="6"
-              android:strokeLineCap="round" android:strokeLineJoin="round"
-              android:pathData="M43,53 L51,61 L66,46"/>
+            <path android:fillColor="#8F5339"
+              android:pathData="M54,41 A8,8 0 1,1 53.9,41 Z M50,53 H58 L61,68 H47 Z"/>
           </vector>
           EOF
 
@@ -170,10 +169,11 @@ jobs:
 
           public class BlockerService extends AccessibilityService {
               // Add your own blocked words here, separated by |
-              private static final Pattern BAD = Pattern.compile(
+              private static final Pattern BASE = Pattern.compile(
                       "\\b(porn|xxx|xvideos|xnxx|xhamster|hentai|nsfw|sex ?videos?)", Pattern.CASE_INSENSITIVE);
               private static final Pattern SELF = Pattern.compile("Safe Blocker", Pattern.CASE_INSENSITIVE);
               private long lastBlock;
+              private Pattern BAD = BASE;
 
               @Override
               public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -181,6 +181,10 @@ jobs:
                   if (root == null || root.getPackageName() == null) return;
                   String pkg = root.getPackageName().toString();
                   if (pkg.equals(getPackageName()) || pausing || SystemClock.uptimeMillis() - lastBlock < 1500) return;
+
+                  StringBuilder all = new StringBuilder(BASE.pattern());
+                  for (String w : MainActivity.words(this)) all.append('|').append(Pattern.quote(w));
+                  BAD = Pattern.compile(all.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
                   boolean systemPage = pkg.contains("settings") || pkg.contains("packageinstaller")
                           || pkg.contains("accessibility");
@@ -223,16 +227,17 @@ jobs:
 
               private void showPause() {
                   pausing = true;
+                  MainActivity.prefs(this).edit().putLong("last", System.currentTimeMillis()).apply();
                   WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
                   LinearLayout box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
                   box.setGravity(Gravity.CENTER);
                   box.setPadding(64, 64, 64, 64);
-                  box.setBackgroundColor(0xFF0E1F24);
+                  box.setBackgroundColor(0xFF222222);
                   String[] line = LINES[(int) (Math.random() * LINES.length)];
                   label(box, line[0], 30, 0xFFF1F5F4);
                   label(box, line[1] + "\n" + line[2], 17, 0xFF8FAAAE);
-                  TextView count = label(box, "10", 48, 0xFF5EEAD4);
+                  TextView count = label(box, "10", 48, 0xFFE6A77D);
                   wm.addView(box, new WindowManager.LayoutParams(-1, -1,
                           WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                           WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE));
@@ -271,37 +276,42 @@ jobs:
           cat > app/src/main/java/com/safeblocker/MainActivity.java <<'EOF'
           package com.safeblocker;
 
-          import android.app.Activity;
-          import android.app.AlertDialog;
+          import android.app.*;
           import android.app.admin.DevicePolicyManager;
-          import android.content.ComponentName;
-          import android.content.Context;
-          import android.content.Intent;
-          import android.content.SharedPreferences;
+          import android.content.*;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.VpnService;
           import android.os.Bundle;
           import android.provider.Settings;
-          import android.widget.ScrollView;
-          import android.widget.EditText;
-          import android.widget.Toast;
           import android.text.InputType;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.view.Gravity;
-          import android.view.View;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
 
           public class MainActivity extends Activity {
-                            
+              static final int BG = 0xFFFFFFFF, SOFT = 0xFFF5F3F1, ACCENT = 0xFF8F5339,
+                      DARK = 0xFF222222, MUTED = 0xFF7A7571, TAN = 0xFFE6A77D;
+              private int tab;
+              private LinearLayout page;
+
               static SharedPreferences prefs(Context c) {
                   return c.getSharedPreferences("s", Context.MODE_PRIVATE);
               }
 
-              static boolean locked(Context c) {
+              static boolean lockOn(Context c) {
                   long until = prefs(c).getLong("until", 0);
-                  return prefs(c).getBoolean("lock", false) && (until == 0 || System.currentTimeMillis() < until)
-                          && System.currentTimeMillis() > prefs(c).getLong("allow", 0);
+                  return prefs(c).getBoolean("lock", false) && (until == 0 || System.currentTimeMillis() < until);
+              }
+
+              static boolean locked(Context c) {
+                  return lockOn(c) && System.currentTimeMillis() > prefs(c).getLong("allow", 0);
+              }
+
+              static List<String> words(Context c) {
+                  List<String> list = new ArrayList<>();
+                  for (String w : prefs(c).getString("words", "").split("\n")) if (!w.isEmpty()) list.add(w);
+                  return list;
               }
 
               @Override
@@ -309,23 +319,53 @@ jobs:
                   super.onCreate(state);
                   getWindow().setStatusBarColor(BG);
                   getWindow().setNavigationBarColor(BG);
+                  getWindow().getDecorView().setSystemUiVisibility(
+                          View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                  if (!prefs(this).contains("start")) {
+                      prefs(this).edit().putLong("start", System.currentTimeMillis()).apply();
+                  }
               }
 
-              private static final int BG = 0xFF0E1F24, SURFACE = 0xFF17313A, MINT = 0xFF5EEAD4,
-                      SAND = 0xFFF2C879, INK = 0xFFF1F5F4, MUTED = 0xFF8FAAAE;
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  refresh();
+                  if (getIntent().getBooleanExtra("pin", false)) {
+                      getIntent().removeExtra("pin");
+                      askPin(null);
+                  }
+                  getWindow().getDecorView().postDelayed(() -> { if (tab == 0) refresh(); }, 800);
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (request == 1 && result == RESULT_OK) startService(new Intent(this, DnsVpnService.class));
+              }
 
               private int dp(int v) {
                   return Math.round(v * getResources().getDisplayMetrics().density);
               }
 
-              private GradientDrawable round(int color, int radius) {
+              private GradientDrawable shape(int color, int radius) {
                   GradientDrawable d = new GradientDrawable();
                   d.setColor(color);
                   d.setCornerRadius(dp(radius));
                   return d;
               }
 
-              private TextView text(LinearLayout parent, String s, int size, int color, boolean bold) {
+              private void add(ViewGroup parent, View v, int top) {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.topMargin = dp(top);
+                  parent.addView(v, lp);
+              }
+
+              private TextView text(ViewGroup parent, String s, int size, int color, boolean bold) {
                   TextView t = new TextView(this);
                   t.setText(s);
                   t.setTextSize(size);
@@ -335,102 +375,169 @@ jobs:
                   return t;
               }
 
-              private void row(LinearLayout root, String title, String desc, boolean on, Runnable action) {
-                  LinearLayout r = new LinearLayout(this);
-                  r.setGravity(Gravity.CENTER_VERTICAL);
-                  r.setPadding(dp(18), dp(16), dp(14), dp(16));
-                  r.setBackground(round(SURFACE, 18));
-                  LinearLayout words = new LinearLayout(this);
-                  words.setOrientation(LinearLayout.VERTICAL);
-                  text(words, title, 17, INK, true);
-                  text(words, desc, 13, MUTED, false);
-                  r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-                  TextView pill = text(r, on ? "On" : "Turn on", 13, on ? MINT : BG, true);
-                  pill.setPadding(dp(14), dp(7), dp(14), dp(7));
-                  pill.setBackground(round(on ? 0x335EEAD4 : SAND, 30));
-                  r.setOnClickListener(v -> action.run());
-                  add(root, r, 10);
+              private TextView button(ViewGroup parent, String s, int bg, int fg, Runnable action) {
+                  TextView t = text(parent, s, 15, fg, true);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(18), dp(13), dp(18), dp(13));
+                  t.setBackground(shape(bg, 14));
+                  t.setOnClickListener(v -> action.run());
+                  return t;
               }
 
-              private void add(LinearLayout root, View v, int top) {
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                  lp.topMargin = dp(top);
-                  root.addView(v, lp);
+              private void item(String title, String desc, String tag, boolean active, Runnable action) {
+                  LinearLayout row = new LinearLayout(this);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  row.setPadding(dp(18), dp(16), dp(14), dp(16));
+                  row.setBackground(shape(SOFT, 20));
+                  LinearLayout col = new LinearLayout(this);
+                  col.setOrientation(LinearLayout.VERTICAL);
+                  text(col, title, 16, DARK, true);
+                  if (desc != null) text(col, desc, 13, MUTED, false);
+                  row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+                  button(row, tag, active ? ACCENT : BG, active ? BG : ACCENT, action);
+                  add(page, row, 10);
               }
 
-              private void startVpn() {
-                  startService(new Intent(this, DnsVpnService.class));
-                  getWindow().getDecorView().postDelayed(this::refresh, 600);
+              private void guarded(Runnable action) {
+                  if (locked(this)) askPin(action);
+                  else action.run();
               }
 
               private void refresh() {
+                  FrameLayout frame = new FrameLayout(this);
+                  frame.setBackgroundColor(BG);
+                  ScrollView scroll = new ScrollView(this);
+                  page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setPadding(dp(22), dp(24), dp(22), dp(110));
+                  scroll.addView(page);
+                  frame.addView(scroll);
+                  if (tab == 0) home();
+                  else wordsPage();
+
+                  LinearLayout nav = new LinearLayout(this);
+                  nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+                  nav.setBackground(shape(0xFFDDD8D4, 30));
+                  nav.setElevation(dp(6));
+                  String[] names = {"Home", "Words"};
+                  for (int i = 0; i < 2; i++) {
+                      final int n = i;
+                      button(nav, names[i], tab == i ? DARK : 0, tab == i ? BG : DARK, () -> {
+                          tab = n;
+                          refresh();
+                      }).setMinWidth(dp(100));
+                  }
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2,
+                          Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                  lp.bottomMargin = dp(18);
+                  frame.addView(nav, lp);
+                  setContentView(frame);
+              }
+
+              private void home() {
                   ComponentName admin = new ComponentName(this, AdminReceiver.class);
                   String services = Settings.Secure.getString(getContentResolver(),
                           Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
                   boolean vpn = DnsVpnService.on;
-                  boolean words = services != null && services.contains(getPackageName() + "/");
+                  boolean search = services != null && services.contains(getPackageName() + "/");
                   boolean guard = ((DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE)).isAdminActive(admin);
-                  int count = (vpn ? 1 : 0) + (words ? 1 : 0) + (guard ? 1 : 0);
+                  int count = (vpn ? 1 : 0) + (search ? 1 : 0) + (guard ? 1 : 0);
 
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.setBackgroundColor(BG);
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(dp(22), dp(28), dp(22), dp(28));
-                  scroll.addView(root);
-
-                  text(root, "Safe Blocker", 16, MUTED, true);
-                  TextView head = new TextView(this);
-                  head.setText(count == 3 ? "You’re protected" : "Finish your setup");
-                  head.setTextSize(32);
-                  head.setTextColor(INK);
-                  head.setTypeface(Typeface.create("serif", Typeface.BOLD));
-                  add(root, head, 16);
-                  text(root, count + " of 3 protections are on", 15, count == 3 ? MINT : SAND, false);
-
-                  LinearLayout bar = new LinearLayout(this);
-                  for (int i = 0; i < 3; i++) {
-                      View part = new View(this);
-                      part.setBackground(round(i < count ? MINT : SURFACE, 6));
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(10), 1);
-                      lp.rightMargin = i < 2 ? dp(6) : 0;
-                      bar.addView(part, lp);
-                  }
-                  add(root, bar, 14);
-                  add(root, new View(this), 14);
-
-                  row(root, "Block adult sites", "Adult-site VPN filter", vpn, () -> {
+                  Runnable sites = () -> {
+                      if (DnsVpnService.on) {
+                          startActivity(new Intent(Settings.ACTION_VPN_SETTINGS));
+                          return;
+                      }
                       Intent ask = VpnService.prepare(this);
                       if (ask != null) startActivityForResult(ask, 1);
-                      else startVpn();
-                  });
-                  row(root, "Block adult searches", "Checks what you type", words, () ->
-                          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-                  row(root, "Stop easy uninstall", "Device admin protection", guard, () ->
-                          startActivity(new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                                  .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)));
+                      else {
+                          startService(new Intent(this, DnsVpnService.class));
+                          getWindow().getDecorView().postDelayed(this::refresh, 600);
+                      }
+                  };
+                  Runnable searches = () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                  Runnable uninstall = () -> startActivity(guard ? new Intent(Settings.ACTION_SECURITY_SETTINGS)
+                          : new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                                  .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin));
 
-                  boolean locked = locked(this);
-                  long until = prefs(this).getLong("until", 0);
-                  long left = until - System.currentTimeMillis();
-                  TextView lock = new TextView(this);
-                  lock.setText(!locked ? "Set PIN and lock" : until == 0 ? "Unlock with PIN"
-                          : "Unlock with PIN (auto in " + (left / 3600000 + 1) + " h)");
-                  lock.setTextSize(16);
-                  lock.setGravity(Gravity.CENTER);
-                  lock.setTextColor(locked ? INK : BG);
-                  lock.setPadding(dp(16), dp(17), dp(16), dp(17));
-                  lock.setBackground(round(locked ? SURFACE : MINT, 30));
-                  lock.setOnClickListener(v -> {
-                      if (locked) askPin(false);
-                      else if (!words) toast("Turn on search blocking first");
-                      else setPin();
-                  });
-                  add(root, lock, 26);
+                  text(page, "Safe Blocker", 15, MUTED, false);
+                  text(page, "Guard your eyes,\nkeep your heart calm", 26, DARK, true);
 
-                  add(root, new View(this), 8);
-                  text(root, "Checks typing boxes and the address bar on this phone. While locked, it also checks Settings screens for this app’s name. Nothing is saved or sent.", 12, MUTED, false);
-                  setContentView(scroll);
+                  LinearLayout banner = new LinearLayout(this);
+                  banner.setOrientation(LinearLayout.VERTICAL);
+                  banner.setPadding(dp(22), dp(20), dp(22), dp(20));
+                  banner.setBackground(shape(DARK, 24));
+                  long since = Math.max(prefs(this).getLong("start", 0), prefs(this).getLong("last", 0));
+                  long days = (System.currentTimeMillis() - since) / 86400000L;
+                  text(banner, "Clean streak", 13, BG, false);
+                  text(banner, days + (days == 1 ? " day" : " days"), 40, TAN, true);
+                  text(banner, count + " of 3 protections on", 14, BG, false);
+                  if (count < 3) {
+                      Runnable next = !vpn ? sites : !search ? searches : uninstall;
+                      TextView go = button(banner, "Finish setup", BG, DARK, () -> guarded(next));
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                      lp.topMargin = dp(12);
+                      go.setLayoutParams(lp);
+                  }
+                  add(page, banner, 18);
+
+                  add(page, new View(this), 12);
+                  text(page, "Protection", 18, DARK, true);
+                  item("Adult sites", "VPN filter", vpn ? "On" : "Turn on", vpn, () -> guarded(sites));
+                  item("Adult searches", "Checks what you type", search ? "On" : "Turn on", search, () -> guarded(searches));
+                  item("Uninstall guard", "Device admin", guard ? "On" : "Turn on", guard, () -> guarded(uninstall));
+
+                  boolean on = lockOn(this);
+                  TextView lock = button(new LinearLayout(this), on ? "Turn off PIN lock" : "Set PIN lock",
+                          ACCENT, BG, () -> {
+                              if (on) guarded(() -> {
+                                  prefs(this).edit().putBoolean("lock", false).apply();
+                                  refresh();
+                              });
+                              else if (!search) toast("Turn on Adult searches first");
+                              else setPin();
+                          });
+                  ((ViewGroup) lock.getParent()).removeView(lock);
+                  add(page, lock, 20);
+                  TextView note = text(page, (on ? (locked(this) ? "Locked. Changes need your PIN. "
+                          : "Unlocked for 2 minutes. ") : "") + "Screen text is never saved or sent.", 12, MUTED, false);
+                  note.setPadding(0, dp(10), 0, 0);
+              }
+
+              private void wordsPage() {
+                  text(page, "Blocked words", 26, DARK, true);
+                  text(page, "Common adult words are already blocked. Add your own.", 14, MUTED, false);
+                  EditText input = new EditText(this);
+                  input.setHint("Type a word");
+                  input.setSingleLine();
+                  input.setTextColor(DARK);
+                  input.setHintTextColor(MUTED);
+                  input.setPadding(dp(18), dp(15), dp(18), dp(15));
+                  input.setBackground(shape(SOFT, 16));
+                  add(page, input, 18);
+                  TextView addWord = button(new LinearLayout(this), "Add word", ACCENT, BG, () -> {
+                      String w = input.getText().toString().trim().toLowerCase();
+                      if (w.length() < 3) toast("Use 3 letters or more");
+                      else guarded(() -> {
+                          List<String> list = words(this);
+                          list.add(w);
+                          save(list);
+                      });
+                  });
+                  ((ViewGroup) addWord.getParent()).removeView(addWord);
+                  add(page, addWord, 10);
+                  for (String w : words(this)) {
+                      item(w, null, "Remove", false, () -> guarded(() -> {
+                          List<String> list = words(this);
+                          list.remove(w);
+                          save(list);
+                      }));
+                  }
+              }
+
+              private void save(List<String> list) {
+                  prefs(this).edit().putString("words", String.join("\n", list)).apply();
+                  refresh();
               }
 
               private void toast(String s) {
@@ -457,51 +564,27 @@ jobs:
                           .setNegativeButton("Cancel", null).show();
               }
 
-              private void askPin(boolean temporary) {
+              private void askPin(Runnable next) {
                   EditText e = pinBox();
-                  AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Enter PIN").setView(e)
-                          .setPositiveButton("OK", (d, w) -> {
+                  AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Locked. Enter PIN").setView(e)
+                          .setPositiveButton("Unlock", (d, w) -> {
                               if (!e.getText().toString().equals(prefs(this).getString("pin", null))) {
                                   toast("Wrong PIN");
-                              } else if (temporary) {
-                                  prefs(this).edit().putLong("allow", System.currentTimeMillis() + 120000).apply();
-                                  toast("You have 2 minutes to make changes");
-                              } else {
-                                  prefs(this).edit().putBoolean("lock", false).apply();
+                                  return;
                               }
+                              prefs(this).edit().putLong("allow", System.currentTimeMillis() + 120000).apply();
+                              toast("Unlocked for 2 minutes");
                               refresh();
+                              if (next != null) next.run();
                           })
                           .setNegativeButton("Cancel", null);
                   if (prefs(this).getLong("until", 0) == 0) {
                       b.setNeutralButton("Forgot PIN", (d, w) -> {
                           prefs(this).edit().putLong("until", System.currentTimeMillis() + 86400000L).apply();
-                          toast("Unlocks in 24 hours");
-                          refresh();
+                          toast("Lock ends in 24 hours");
                       });
                   }
                   b.show();
-              }
-
-              @Override
-              protected void onNewIntent(Intent intent) {
-                  super.onNewIntent(intent);
-                  setIntent(intent);
-              }
-
-              @Override
-              protected void onResume() {
-                  super.onResume();
-                  if (getIntent().getBooleanExtra("pin", false)) {
-                      getIntent().removeExtra("pin");
-                      askPin(true);
-                  }
-                  refresh();
-                  getWindow().getDecorView().postDelayed(this::refresh, 800);
-              }
-
-              @Override
-              protected void onActivityResult(int request, int result, Intent data) {
-                  if (request == 1 && result == RESULT_OK) startService(new Intent(this, DnsVpnService.class));
               }
           }
           EOF
